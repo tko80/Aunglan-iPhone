@@ -63,7 +63,160 @@ function openKPay(){
 function did(){let x=localStorage.getItem(KEY);if(!x){x=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random();localStorage.setItem(KEY,x)}return x}
 function modal(h){$("sheet").innerHTML=h;$("modal").classList.add("open")}function close(){ $("modal").classList.remove("open")}
 $("modal").onclick=e=>{if(e.target.id==="modal")close()};
-async function update(){ $("status").textContent="🔄 Loading...";try{let r=await fetch(API+"get_update.php?t="+Date.now(),{cache:"no-store"}),j=await r.json();if(!j.success)throw Error(j.message);let d=j.data||{};$("ann").textContent=d.announcement||"အသိပေးချက် မရှိသေးပါ။";$("loc").textContent=d.location?"📌 Next — "+d.location:"📍 လက်ရှိနေရာ — မသတ်မှတ်ရသေးပါ";$("time").textContent=d.updated_at?"🕐 Update — "+d.updated_at+" MMT":"🕐 Update — အချိန်မရရှိသေးပါ";$("status").textContent="✅ Server Updated"}catch(e){$("status").textContent="⚠️ Can't connect to Server"}}
+const LAST_NOTI_KEY="aunglan_last_seen_update";
+function buildNotiContent(d){
+  const ann=(d&&d.announcement)?String(d.announcement).trim():"အသိပေးချက် မရှိသေးပါ။";
+  const loc=(d&&d.location)?`📌 Next — ${String(d.location).trim()}`:"📍 Next — မသတ်မှတ်ရသေးပါ";
+  const tm=(d&&d.updated_at)?`🕐 ${String(d.updated_at).trim()} MMT`:"";
+  return {
+    ann,
+    loc,
+    tm,
+    meta: tm ? `${loc}  •  ${tm}` : loc
+  };
+}
+function ensureNotiUI(){
+  if($("pretty-noti-card"))return;
+  const st=document.createElement("style");
+  st.textContent=`
+    #pretty-noti-card{
+      position:fixed;
+      top:14px;
+      left:50%;
+      transform:translateX(-50%) translateY(-150%);
+      width:min(680px,calc(100% - 24px));
+      background:linear-gradient(135deg,#ffffff 0%,#f7f1ff 100%);
+      color:#1b1528;
+      border:1.5px solid #c9a6f5;
+      border-left:6px solid #7d46be;
+      border-radius:22px;
+      padding:15px 16px;
+      box-shadow:0 16px 36px rgba(58,24,107,.18);
+      z-index:70;
+      display:flex;
+      align-items:flex-start;
+      gap:13px;
+      opacity:0;
+      transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease;
+    }
+    #pretty-noti-card.show{
+      transform:translateX(-50%) translateY(0);
+      opacity:1;
+    }
+    #pretty-noti-card .pnc-badge{
+      width:42px;
+      height:42px;
+      border-radius:14px;
+      background:linear-gradient(135deg,#9c5be2,#7d46be);
+      color:#fff;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-size:20px;
+      flex-shrink:0;
+      box-shadow:0 6px 14px rgba(125,70,190,.28);
+    }
+    #pretty-noti-card .pnc-content{
+      flex:1;
+      min-width:0;
+    }
+    #pretty-noti-card .pnc-ann{
+      font-size:16px;
+      font-weight:800;
+      line-height:1.4;
+      color:#1a1329;
+      word-break:break-word;
+    }
+    #pretty-noti-card .pnc-meta{
+      margin-top:6px;
+      font-size:13px;
+      font-weight:600;
+      color:#5e467c;
+      line-height:1.4;
+      word-break:break-word;
+    }
+    #pretty-noti-card .pnc-close{
+      width:28px;
+      height:28px;
+      border-radius:10px;
+      background:#ebe1fa;
+      color:#4b2b75;
+      font-size:13px;
+      font-weight:700;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      flex-shrink:0;
+    }
+  `;
+  document.head.appendChild(st);
+  const card=document.createElement("div");
+  card.id="pretty-noti-card";
+  card.innerHTML=`
+    <div class="pnc-badge">🚚</div>
+    <div class="pnc-content">
+      <div class="pnc-ann" id="pnc-ann"></div>
+      <div class="pnc-meta" id="pnc-meta"></div>
+    </div>
+    <button class="pnc-close" id="pnc-close" aria-label="Close">✕</button>
+  `;
+  document.body.appendChild(card);
+  $("pnc-close").onclick=()=>card.classList.remove("show");
+}
+let _pncTimer=null;
+async function showPrettyNoti(d){
+  const c=buildNotiContent(d);
+  ensureNotiUI();
+  $("pnc-ann").textContent=c.ann;
+  $("pnc-meta").textContent=c.meta;
+  const card=$("pretty-noti-card");
+  card.classList.add("show");
+  clearTimeout(_pncTimer);
+  _pncTimer=setTimeout(()=>card.classList.remove("show"),8000);
+  try{
+    if("Notification"in window && Notification.permission==="granted"){
+      if("serviceWorker"in navigator){
+        const reg=await navigator.serviceWorker.getRegistration();
+        if(reg && reg.showNotification){
+          await reg.showNotification(c.ann,{
+            body:c.meta,
+            icon:"icon.png",
+            badge:"icon.png",
+            tag:"aunglan-update",
+            renotify:true
+          });
+          return;
+        }
+      }
+      new Notification(c.ann,{body:c.meta,icon:"icon.png"});
+    }
+  }catch(_){}
+}
+async function update(opts){
+  const silent=!!(opts&&opts.silent);
+  const forceNoti=!!(opts&&opts.forceNoti);
+  if(!silent)$("status").textContent="🔄 Loading...";
+  try{
+    let r=await fetch(API+"get_update.php?t="+Date.now(),{cache:"no-store"}),j=await r.json();
+    if(!j.success)throw Error(j.message);
+    let d=j.data||{};
+    let annText=d.announcement||"အသိပေးချက် မရှိသေးပါ။";
+    let locText=d.location?"📌 Next — "+d.location:"📍 လက်ရှိနေရာ — မသတ်မှတ်ရသေးပါ";
+    let timeText=d.updated_at?"🕐 Update — "+d.updated_at+" MMT":"🕐 Update — အချိန်မရရှိသေးပါ";
+    $("ann").textContent=annText;
+    $("loc").textContent=locText;
+    $("time").textContent=timeText;
+    $("status").textContent="✅ Server Updated";
+    let sig=JSON.stringify([d.updated_at||"",d.location||"",d.announcement||""]);
+    let prevSig=localStorage.getItem(LAST_NOTI_KEY);
+    if(forceNoti || (prevSig!==null && prevSig!==sig)){
+      await showPrettyNoti(d);
+    }
+    localStorage.setItem(LAST_NOTI_KEY,sig);
+  }catch(e){
+    if(!silent)$("status").textContent="⚠️ Can't connect to Server";
+  }
+}
 async function allMsgs(){let r=await fetch(API+"get_messages.php?t="+Date.now(),{cache:"no-store"}),j=await r.json();return j.data||[]}
 function card(m,a){return `<div class="msg"><b>👤 ${esc(m.sender_name||"Unknown")}</b>${a&&m.sender_phone?`<div class="meta">📱 ${esc(m.sender_phone)}</div>`:""}<div style="margin-top:8px">📨 ${esc(m.message||"")}</div><div class="meta">🕐 ${esc(m.created_at||"")}</div>${a?`<div class="meta">${m.read_at?"✅ Read":"🔵 Unread"}</div>${!m.read_at?`<button class="btn" onclick="readMsg(${+m.id},this)">✓ Mark as Read</button>`:""}<button class="btn danger" onclick="delMsg(${+m.id},this)">🗑 Delete</button>`:""}</div>`}
 async function readMsg(id,b){let r=await fetch(API+"mark_message_read.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"id="+id}),j=await r.json();if(!j.success)alert(j.message);else{b.textContent="✓ Read";b.disabled=true}}
@@ -73,8 +226,8 @@ async function sendMsg(){let n=$("n").value.trim(),p=$("p").value.trim(),m=$("m"
 $("mine").onclick=async()=>{modal("<h2>📨 My Messages</h2><div id='list'>Loading...</div>");let a=await allMsgs(),m=a.filter(x=>x.device_id===did());$("list").innerHTML=m.length?m.map(x=>card(x,false)).join(""):"စာပို့ထားတာ မရှိသေးပါ။"};
 $("admin").onclick=()=>modal(`<h2>🔐 Locked Mode</h2><input class="input" id="pin" type="password" inputmode="numeric" placeholder="Admin PIN"><button class="btn" onclick="login()">Login</button><button class="btn light" onclick="close()">Cancel</button>`);
 function login(){if($("pin").value.trim()!==PIN)return alert("PIN မမှန်ပါ");modal(`<h2>⚙️ Aunglan Admin</h2><input class="input" id="next" placeholder="📌 Next"><textarea class="input" id="a" placeholder="📢 Announcement"></textarea><button class="btn" onclick="adminUpdate()">UPDATE</button><button class="btn light" onclick="adminMsgs()">📨 Messages</button><button class="btn light" onclick="close()">Close</button>`)}
-async function adminUpdate(){let l=$("next").value.trim(),a=$("a").value.trim();if(!l||!a)return alert("Next နဲ့ Announcement နှစ်ခုလုံးထည့်ပါ");let t=new Date().toLocaleString("sv-SE",{timeZone:"Asia/Yangon",hour12:false}).replace("T"," "),r=await fetch(API+"update.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({location:l,announcement:a,updated_at:t})}),j=await r.json();if(j.success){close();update();alert("✅ Update ပြီးပါပြီ")}else alert(j.message)}
+async function adminUpdate(){let l=$("next").value.trim(),a=$("a").value.trim();if(!l||!a)return alert("Next နဲ့ Announcement နှစ်ခုလုံးထည့်ပါ");let t=new Date().toLocaleString("sv-SE",{timeZone:"Asia/Yangon",hour12:false}).replace("T"," "),r=await fetch(API+"update.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({location:l,announcement:a,updated_at:t})}),j=await r.json();if(j.success){close();localStorage.setItem(LAST_NOTI_KEY,JSON.stringify([t,l,a]));$("ann").textContent=a;$("loc").textContent="📌 Next — "+l;$("time").textContent="🕐 Update — "+t+" MMT";$("status").textContent="✅ Server Updated";await showPrettyNoti({announcement:a,location:l,updated_at:t})}else alert(j.message)}
 async function adminMsgs(){modal("<h2>📨 Messages</h2><div id='list'>Loading...</div>");let a=await allMsgs();$("list").innerHTML=a.length?a.map(x=>card(x,true)).join(""):"Message မရှိသေးပါ။"}
 async function notify(){if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.aunglanPWA){window.webkit.messageHandlers.aunglanPWA.postMessage("showHelp");return}if(!("Notification"in window)||!("serviceWorker"in navigator))return alert("ဒီ iPhone/browser မှာ notification မရပါ");if(location.protocol!=="https:")return alert("HTTPS လိုအပ်ပါတယ်");if(Object.values(FB).some(x=>x.startsWith("REPLACE_"))||VAPID.startsWith("REPLACE_"))return alert("Firebase Web App config နဲ့ VAPID public key ကိုထည့်ပြီးမှ Notifications ဖွင့်နိုင်ပါမယ်");try{let p=await Notification.requestPermission();if(p!=="granted")return alert("Notification permission မပေးထားပါ");if(!firebase.apps.length)firebase.initializeApp(FB);let reg=await navigator.serviceWorker.register("./firebase-messaging-sw.js"),token=await firebase.messaging().getToken({vapidKey:VAPID,serviceWorkerRegistration:reg});await fetch(API+"register_web_token.php",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,device_id:did()})});$("notify").textContent="✅ iPhone Notifications Enabled";alert("✅ Notifications ဖွင့်ပြီးပါပြီ")}catch(e){alert("Notification setup error: "+e.message)}}
-$("notify").onclick=notify;$("reload").onclick=update;$("copy").onclick=async()=>{await navigator.clipboard.writeText("09952599995");alert("Copied")};update();
+$("notify").onclick=notify;$("reload").onclick=()=>update({forceNoti:true});$("copy").onclick=async()=>{await navigator.clipboard.writeText("09952599995");alert("Copied")};update();setInterval(()=>update({silent:true}),30000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")update({silent:true})});
 </script></body></html>
