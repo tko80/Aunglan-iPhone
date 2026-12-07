@@ -64,6 +64,13 @@ function did(){let x=localStorage.getItem(KEY);if(!x){x=crypto.randomUUID?crypto
 function modal(h){$("sheet").innerHTML=h;$("modal").classList.add("open")}function close(){ $("modal").classList.remove("open")}
 $("modal").onclick=e=>{if(e.target.id==="modal")close()};
 const LAST_NOTI_KEY="aunglan_last_seen_update";
+function postNativeBridge(payload){
+  try{
+    if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.aunglanPWA){
+      window.webkit.messageHandlers.aunglanPWA.postMessage(payload);
+    }
+  }catch(_){}
+}
 function buildNotiContent(d){
   const ann=(d&&d.announcement)?String(d.announcement).trim():"အသိပေးချက် မရှိသေးပါ။";
   const loc=(d&&d.location)?`📌 Next — ${String(d.location).trim()}`:"📍 Next — မသတ်မှတ်ရသေးပါ";
@@ -193,6 +200,9 @@ async function update(opts){
     let prevSig=localStorage.getItem(LAST_NOTI_KEY);
     if(forceNoti || (prevSig!==null && prevSig!==sig)){
       showPrettyNoti(d);
+      postNativeBridge({type:"newUpdate",announcement:d.announcement||"",location:d.location||"",updated_at:d.updated_at||""});
+    }else{
+      postNativeBridge({type:"syncState",announcement:d.announcement||"",location:d.location||"",updated_at:d.updated_at||""});
     }
     localStorage.setItem(LAST_NOTI_KEY,sig);
   }catch(e){
@@ -208,7 +218,7 @@ async function sendMsg(){let n=$("n").value.trim(),p=$("p").value.trim(),m=$("m"
 $("mine").onclick=async()=>{modal("<h2>📨 My Messages</h2><div id='list'>Loading...</div>");let a=await allMsgs(),m=a.filter(x=>x.device_id===did());$("list").innerHTML=m.length?m.map(x=>card(x,false)).join(""):"စာပို့ထားတာ မရှိသေးပါ။"};
 $("admin").onclick=()=>modal(`<h2>🔐 Locked Mode</h2><input class="input" id="pin" type="password" inputmode="numeric" placeholder="Admin PIN"><button class="btn" onclick="login()">Login</button><button class="btn light" onclick="close()">Cancel</button>`);
 function login(){if($("pin").value.trim()!==PIN)return alert("PIN မမှန်ပါ");modal(`<h2>⚙️ Aunglan Admin</h2><input class="input" id="next" placeholder="📌 Next"><textarea class="input" id="a" placeholder="📢 Announcement"></textarea><button class="btn" onclick="adminUpdate()">UPDATE</button><button class="btn light" onclick="adminMsgs()">📨 Messages</button><button class="btn light" onclick="close()">Close</button>`)}
-async function adminUpdate(){let l=$("next").value.trim(),a=$("a").value.trim();if(!l||!a)return alert("Next နဲ့ Announcement နှစ်ခုလုံးထည့်ပါ");let t=new Date().toLocaleString("sv-SE",{timeZone:"Asia/Yangon",hour12:false}).replace("T"," "),r=await fetch(API+"update.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({location:l,announcement:a,updated_at:t})}),j=await r.json();if(j.success){close();localStorage.setItem(LAST_NOTI_KEY,JSON.stringify([t,l,a]));$("ann").textContent=a;$("loc").textContent="📌 Next — "+l;$("time").textContent="🕐 Update — "+t+" MMT";$("status").textContent="✅ Server Updated";showPrettyNoti({announcement:a,location:l,updated_at:t})}else alert(j.message)}
+async function adminUpdate(){let l=$("next").value.trim(),a=$("a").value.trim();if(!l||!a)return alert("Next နဲ့ Announcement နှစ်ခုလုံးထည့်ပါ");let t=new Date().toLocaleString("sv-SE",{timeZone:"Asia/Yangon",hour12:false}).replace("T"," "),r=await fetch(API+"update.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({location:l,announcement:a,updated_at:t})}),j=await r.json();if(j.success){close();localStorage.setItem(LAST_NOTI_KEY,JSON.stringify([t,l,a]));$("ann").textContent=a;$("loc").textContent="📌 Next — "+l;$("time").textContent="🕐 Update — "+t+" MMT";$("status").textContent="✅ Server Updated";postNativeBridge({type:"syncState",announcement:a,location:l,updated_at:t});showPrettyNoti({announcement:a,location:l,updated_at:t})}else alert(j.message)}
 async function adminMsgs(){modal("<h2>📨 Messages</h2><div id='list'>Loading...</div>");let a=await allMsgs();$("list").innerHTML=a.length?a.map(x=>card(x,true)).join(""):"Message မရှိသေးပါ။"}
 async function notify(){if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.aunglanPWA){window.webkit.messageHandlers.aunglanPWA.postMessage("showHelp");return}if(!("Notification"in window)||!("serviceWorker"in navigator))return alert("ဒီ iPhone/browser မှာ notification မရပါ");if(location.protocol!=="https:")return alert("HTTPS လိုအပ်ပါတယ်");if(Object.values(FB).some(x=>x.startsWith("REPLACE_"))||VAPID.startsWith("REPLACE_"))return alert("Firebase Web App config နဲ့ VAPID public key ကိုထည့်ပြီးမှ Notifications ဖွင့်နိုင်ပါမယ်");try{let p=await Notification.requestPermission();if(p!=="granted")return alert("Notification permission မပေးထားပါ");if(!firebase.apps.length)firebase.initializeApp(FB);let reg=await navigator.serviceWorker.register("./firebase-messaging-sw.js"),token=await firebase.messaging().getToken({vapidKey:VAPID,serviceWorkerRegistration:reg});await fetch(API+"register_web_token.php",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,device_id:did()})});$("notify").textContent="✅ iPhone Notifications Enabled";alert("✅ Notifications ဖွင့်ပြီးပါပြီ")}catch(e){alert("Notification setup error: "+e.message)}}
 $("notify").onclick=notify;$("reload").onclick=()=>update({forceNoti:true});$("copy").onclick=async()=>{await navigator.clipboard.writeText("09952599995");alert("Copied")};update();setInterval(()=>update({silent:true}),30000);document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")update({silent:true})});

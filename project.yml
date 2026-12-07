@@ -16,12 +16,25 @@ targets:
     sources:
       - Sources
       - Resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Aunglan
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIBackgroundModes:
+          - fetch
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.tko80.aunglan.refresh
+          - com.tko80.aunglan.sync
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tko80.aunglan
         PRODUCT_NAME: Aunglan
-        INFOPLIST_KEY_CFBundleDisplayName: Aunglan
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

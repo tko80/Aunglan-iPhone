@@ -2,23 +2,39 @@ import SwiftUI
 import WebKit
 
 struct ContentView: View {
+    @EnvironmentObject private var reminderManager: ReminderManager
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        AunglanWebView()
+        AunglanWebView(reminderManager: reminderManager)
             .ignoresSafeArea()
+            .onChange(of: scenePhase) { phase in
+                if phase == .background {
+                    reminderManager.handleDidEnterBackground()
+                } else if phase == .active {
+                    reminderManager.handleDidBecomeActive()
+                }
+            }
     }
 }
 
 struct AunglanWebView: UIViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    let reminderManager: ReminderManager
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(reminderManager: reminderManager)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        configuration.userContentController.add(context.coordinator, name: "aunglanPWA")
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        context.coordinator.webView = webView
 
         if let url = URL(string: "https://tko80.github.io/Aunglan-iPhone/") {
             webView.load(URLRequest(url: url))
@@ -28,10 +44,60 @@ struct AunglanWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        let reminderManager: ReminderManager
+        weak var webView: WKWebView?
+
+        init(reminderManager: ReminderManager) {
+            self.reminderManager = reminderManager
+        }
+
         private func openExternally(_ url: URL) {
             DispatchQueue.main.async {
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let str = message.body as? String {
+                if str == "showHelp" || str == "requestNoti" {
+                    Task { @MainActor in
+                        let ok = await reminderManager.requestPermissionIfNeeded(openSettingsIfDenied: true)
+                        if ok {
+                            self.webView?.evaluateJavaScript(
+                                "if(document.getElementById('notify')){document.getElementById('notify').textContent='✅ iPhone Notifications Enabled';}alert('✅ iPhone Notifications ဖွင့်ပြီးပါပြီ');",
+                                completionHandler: nil
+                            )
+                        }
+                    }
+                }
+            } else if let dict = message.body as? [String: Any] {
+                let type = dict["type"] as? String ?? ""
+                let ann = dict["announcement"] as? String ?? ""
+                let loc = dict["location"] as? String ?? ""
+                let updatedAt = dict["updated_at"] as? String ?? ""
+                Task { @MainActor in
+                    if type == "syncState" {
+                        reminderManager.recordKnownSignature(
+                            announcement: ann,
+                            location: loc,
+                            updatedAt: updatedAt
+                        )
+                    } else if type == "newUpdate" {
+                        reminderManager.recordKnownSignature(
+                            announcement: ann,
+                            location: loc,
+                            updatedAt: updatedAt
+                        )
+                        if UIApplication.shared.applicationState != .active {
+                            await reminderManager.scheduleLockScreenReminder(
+                                announcement: ann,
+                                location: loc,
+                                updatedAt: updatedAt
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -46,8 +112,6 @@ struct AunglanWebView: UIViewRepresentable {
             let scheme = (url.scheme ?? "").lowercased()
             let host = (url.host ?? "").lowercased()
 
-            // Keep the Aunglan website inside the app. Send phone calls, KBZPay,
-            // Viber, and App Store links to iOS so the matching app can handle them.
             if ["tel", "sms", "mailto", "kbzpay", "viber"].contains(scheme) {
                 decisionHandler(.cancel)
                 openExternally(url)
@@ -63,12 +127,10 @@ struct AunglanWebView: UIViewRepresentable {
                 return
             }
 
-            // Avoid silently trying to load unsupported custom schemes in WKWebView.
             decisionHandler(.cancel)
             openExternally(url)
         }
 
-        // JavaScript confirm()/alert() are used by the website's KPay fallback.
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                      initiatedByFrame frame: WKFrameInfo,
                      completionHandler: @escaping () -> Void) {
@@ -88,7 +150,6 @@ struct AunglanWebView: UIViewRepresentable {
 
         private func present(_ alert: UIAlertController, from webView: WKWebView) {
             guard let controller = webView.window?.rootViewController else {
-                // Complete the JavaScript panel safely if no presenter is available.
                 return
             }
             var top = controller
@@ -100,9 +161,16 @@ struct AunglanWebView: UIViewRepresentable {
 
 @main
 struct AunglanApp: App {
+    @StateObject private var reminderManager = ReminderManager.shared
+
+    init() {
+        ReminderManager.shared.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environmentObject(reminderManager)
         }
     }
 }
