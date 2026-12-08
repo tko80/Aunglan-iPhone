@@ -87,11 +87,11 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
 
     func scheduleBackgroundRefresh() {
         let refreshReq = BGAppRefreshTaskRequest(identifier: Self.refreshTaskId)
-        refreshReq.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        refreshReq.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 60)
         try? BGTaskScheduler.shared.submit(refreshReq)
 
         let procReq = BGProcessingTaskRequest(identifier: Self.processingTaskId)
-        procReq.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        procReq.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 60)
         procReq.requiresNetworkConnectivity = true
         try? BGTaskScheduler.shared.submit(procReq)
     }
@@ -108,10 +108,9 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
 
         backgroundPollTask = Task { [weak self] in
             guard let self else { return }
-            // Check immediately upon screen lock / background, then keep checking while iOS grants background execution time
             await self.checkForUpdate(notifyIfChanged: true)
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { break }
                 await self.checkForUpdate(notifyIfChanged: true)
             }
@@ -147,7 +146,7 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
 
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 15
+        request.timeoutInterval = 10
 
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
@@ -202,9 +201,7 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
             content.interruptionLevel = .timeSensitive
         }
 
-        // Using UNTimeIntervalNotificationTrigger (same local notification mechanism as EFM)
-        // ensures reliable delivery on the iOS Lock Screen for unsigned IPAs.
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.5, repeats: false)
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
         try? await center.add(request)
     }
@@ -216,10 +213,8 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
     ) {
         Task { @MainActor in
             if UIApplication.shared.applicationState == .active {
-                // In-app card handles foreground display so we don't duplicate
                 completionHandler([])
             } else {
-                // Screen locked / background: show Lock Screen banner, list, and sound
                 completionHandler([.banner, .list, .sound])
             }
         }
