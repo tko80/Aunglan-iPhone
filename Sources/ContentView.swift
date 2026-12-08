@@ -42,7 +42,15 @@ struct AunglanWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        Task { @MainActor in
+            let ok = await reminderManager.isNotificationAuthorized()
+            let js = ok
+                ? "localStorage.setItem('aunglan_noti_enabled','1');if(document.getElementById('notify')){document.getElementById('notify').textContent='✅ iPhone Notifications Enabled';}"
+                : "localStorage.removeItem('aunglan_noti_enabled');if(document.getElementById('notify')){document.getElementById('notify').textContent='🔔 Enable iPhone Notifications';}"
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let reminderManager: ReminderManager
@@ -60,12 +68,20 @@ struct AunglanWebView: UIViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if let str = message.body as? String {
-                if str == "showHelp" || str == "requestNoti" {
+                if str == "syncNotiState" {
+                    Task { @MainActor in
+                        let ok = await reminderManager.isNotificationAuthorized()
+                        let js = ok
+                            ? "localStorage.setItem('aunglan_noti_enabled','1');if(document.getElementById('notify')){document.getElementById('notify').textContent='✅ iPhone Notifications Enabled';}"
+                            : "localStorage.removeItem('aunglan_noti_enabled');if(document.getElementById('notify')){document.getElementById('notify').textContent='🔔 Enable iPhone Notifications';}"
+                        self.webView?.evaluateJavaScript(js, completionHandler: nil)
+                    }
+                } else if str == "showHelp" || str == "requestNoti" {
                     Task { @MainActor in
                         let ok = await reminderManager.requestPermissionIfNeeded(openSettingsIfDenied: true)
                         if ok {
                             self.webView?.evaluateJavaScript(
-                                "if(document.getElementById('notify')){document.getElementById('notify').textContent='✅ iPhone Notifications Enabled';}alert('✅ iPhone Notifications ဖွင့်ပြီးပါပြီ');",
+                                "localStorage.setItem('aunglan_noti_enabled','1');if(document.getElementById('notify')){document.getElementById('notify').textContent='✅ iPhone Notifications Enabled';}alert('✅ iPhone Notifications ဖွင့်ပြီးပါပြီ');",
                                 completionHandler: nil
                             )
                         }

@@ -32,6 +32,15 @@ final class ReminderManager: NSObject, ObservableObject, UNUserNotificationCente
         }
     }
 
+
+    func isNotificationAuthorized() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        let ok = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        isAuthorized = ok
+        return ok
+    }
+
     @discardableResult
     func requestPermissionIfNeeded(openSettingsIfDenied: Bool) async -> Bool {
         let center = UNUserNotificationCenter.current()
